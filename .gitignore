@@ -1,14 +1,39 @@
+# Environment & Secrets (NEVER commit credentials)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
 
-# Python cache
+# Python cache & build artifacts
 __pycache__/
+*.py[cod]
 *.pyc
+*$py.class
+build/
+dist/
+*.egg-info/
 
-# Environment (Jaga-jaga kalau lu taruh env di dalem folder project)
+# Virtual environments
+.venv/
 env/
 venv/
 stock_analysis/
 
+# Test, lint, and type-check caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Generated runtime artifacts (keep tracked repo CSVs intact)
+outputs/
+
 # System files
 .DS_Store
+Thumbs.db
