@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -52,15 +52,21 @@ class StockConfig:
     def __post_init__(self) -> None:
         """Validate configuration bounds immediately after initialization."""
         if not -1.0 < self.risk_free_rate < 1.0:
-            raise ValueError(f"risk_free_rate must lie strictly between -1.0 and 1.0, got {self.risk_free_rate}")
+            raise ValueError(
+                f"risk_free_rate must lie strictly between -1.0 and 1.0, got {self.risk_free_rate}"
+            )
         if self.trading_days <= 0:
             raise ValueError(f"trading_days must be positive, got {self.trading_days}")
         if not self.default_tickers:
             raise ValueError("default_tickers cannot be empty")
         if not MIN_PORT <= self.api_port <= MAX_PORT:
-            raise ValueError(f"api_port must be between {MIN_PORT} and {MAX_PORT}, got {self.api_port}")
+            raise ValueError(
+                f"api_port must be between {MIN_PORT} and {MAX_PORT}, got {self.api_port}"
+            )
         if self.remote_timeout_seconds <= 0.0:
-            raise ValueError(f"remote_timeout_seconds must be positive, got {self.remote_timeout_seconds}")
+            raise ValueError(
+                f"remote_timeout_seconds must be positive, got {self.remote_timeout_seconds}"
+            )
 
 
 def _parse_float(env_name: str, default: float) -> float:
@@ -107,7 +113,9 @@ def configure_logging(level: str = "INFO") -> None:
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
         force=True,
     )
-    logger.info("Structured logging configured at level %s", logging.getLevelName(numeric_level))
+    logger.info(
+        "Structured logging configured at level %s", logging.getLevelName(numeric_level)
+    )
 
 
 def load_settings(env_file: Path | None = None) -> StockConfig:
