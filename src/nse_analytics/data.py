@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -153,9 +153,7 @@ def _filter_tickers(df: pd.DataFrame, tickers: Sequence[str] | None) -> pd.DataF
         raise ValueError("Requested tickers list cannot be empty")
     missing = [t for t in requested if t not in df.columns]
     if missing:
-        raise ValueError(
-            f"Unknown ticker(s) requested: {missing}. Available: {list(df.columns)}"
-        )
+        raise ValueError(f"Unknown ticker(s) requested: {missing}. Available: {list(df.columns)}")
     return df[requested].copy()
 
 
@@ -184,9 +182,7 @@ def _fetch_remote_yfinance(
                 close_df = close_df.to_frame(name=tickers[0])
             cleaned = close_df.dropna(how="all").copy()
             if not cleaned.empty:
-                logger.info(
-                    "Fetched remote Yahoo Finance prices (%d rows)", len(cleaned)
-                )
+                logger.info("Fetched remote Yahoo Finance prices (%d rows)", len(cleaned))
                 return cleaned
     except (
         ImportError,
@@ -197,9 +193,7 @@ def _fetch_remote_yfinance(
         TimeoutError,
         RuntimeError,
     ) as exc:
-        logger.warning(
-            "Remote Yahoo Finance download failed (%s); using offline fallback", exc
-        )
+        logger.warning("Remote Yahoo Finance download failed (%s); using offline fallback", exc)
     return pd.DataFrame()
 
 
@@ -233,9 +227,7 @@ def load_portfolio_prices(
     """
     selected = tuple(tickers) if tickers is not None else DEFAULT_TICKERS
     if allow_remote:
-        remote_df = _fetch_remote_yfinance(
-            selected, start_date, end_date, timeout_seconds
-        )
+        remote_df = _fetch_remote_yfinance(selected, start_date, end_date, timeout_seconds)
         if not remote_df.empty:
             return _filter_tickers(remote_df, tickers)
 
