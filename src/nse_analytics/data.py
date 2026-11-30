@@ -35,6 +35,22 @@ def clear_data_cache() -> None:
     logger.info("Cleared in-memory portfolio dataset cache")
 
 
+def _simulate_gbm_path(
+    rng: np.random.Generator,
+    periods: int,
+    idx: int,
+    initial_price: float,
+) -> np.ndarray:
+    """Simulate a single ticker Geometric Brownian Motion closing price path."""
+    dt = 1.0 / TRADING_DAYS_PER_YEAR
+    drift = DEFAULT_ANNUAL_DRIFT + (idx * 0.02)
+    vol = DEFAULT_ANNUAL_VOL + (idx * 0.015)
+    shocks = rng.normal(loc=(drift - 0.5 * vol**2) * dt, scale=vol * np.sqrt(dt), size=periods)
+    shocks[0] = 0.0
+    base = initial_price * (1.0 + 0.1 * idx)
+    return np.round(base * np.exp(np.cumsum(shocks)), SYNTHETIC_PRICE_DECIMALS)
+
+
 def generate_synthetic_stock_prices(
     tickers: Sequence[str] = DEFAULT_TICKERS,
     periods: int = TRADING_DAYS_PER_YEAR,
@@ -66,30 +82,12 @@ def generate_synthetic_stock_prices(
         raise ValueError(f"initial_price must be positive, got {initial_price}")
 
     rng = np.random.default_rng(seed)
-    dt = 1.0 / TRADING_DAYS_PER_YEAR
     dates = pd.bdate_range(start=start_date, periods=periods, name="Date")
-    series_map: dict[str, np.ndarray] = {}
-
-    for idx, symbol in enumerate(ticker_list):
-        drift = DEFAULT_ANNUAL_DRIFT + (idx * 0.02)
-        vol = DEFAULT_ANNUAL_VOL + (idx * 0.015)
-        shocks = rng.normal(
-            loc=(drift - 0.5 * vol**2) * dt,
-            scale=vol * np.sqrt(dt),
-            size=periods,
-        )
-        shocks[0] = 0.0
-        base = initial_price * (1.0 + 0.1 * idx)
-        prices = np.round(base * np.exp(np.cumsum(shocks)), SYNTHETIC_PRICE_DECIMALS)
-        series_map[symbol] = prices
-
+    series_map = {
+        symbol: _simulate_gbm_path(rng, periods, idx, initial_price) for idx, symbol in enumerate(ticker_list)
+    }
     df = pd.DataFrame(series_map, index=dates)
-    logger.info(
-        "Generated synthetic GBM prices (%d rows, %d tickers, seed=%d)",
-        len(df),
-        len(df.columns),
-        seed,
-    )
+    logger.info("Generated synthetic GBM prices (%d rows, %d tickers, seed=%d)", len(df), len(df.columns), seed)
     return df
 
 
@@ -197,6 +195,15 @@ def _fetch_remote_yfinance(
     return pd.DataFrame()
 
 
+def _load_local_portfolio_csv(path: Path, tickers: Sequence[str] | None) -> pd.DataFrame:
+    """Load, filter, and clean a local multi-stock closing price CSV."""
+    df = _filter_tickers(_read_csv_with_date_index(path), tickers).dropna().copy()
+    if df.empty:
+        raise ValueError(f"Portfolio CSV {path} contains no valid rows")
+    logger.info("Loaded portfolio prices from %s (%d rows, %d tickers)", path.name, len(df), len(df.columns))
+    return df
+
+
 def load_portfolio_prices(
     csv_path: Path | str = DEFAULT_PORTFOLIO_CSV,
     tickers: Sequence[str] | None = None,
@@ -233,24 +240,10 @@ def load_portfolio_prices(
 
     path = Path(csv_path)
     if path.exists():
-        df = _read_csv_with_date_index(path)
-        df = _filter_tickers(df, tickers)
-        df = df.dropna().copy()
-        if df.empty:
-            raise ValueError(f"Portfolio CSV {path} contains no valid rows")
-        logger.info(
-            "Loaded portfolio prices from %s (%d rows, %d tickers)",
-            path.name,
-            len(df),
-            len(df.columns),
-        )
-        return df
+        return _load_local_portfolio_csv(path, tickers)
 
     if fallback_synthetic:
-        logger.warning(
-            "Local CSV %s not found; generating deterministic synthetic stock data",
-            path,
-        )
+        logger.warning("Local CSV %s not found; generating deterministic synthetic stock data", path)
         return generate_synthetic_stock_prices(tickers=selected, start_date=start_date)
 
     raise FileNotFoundError(f"Portfolio CSV not found at {path}")

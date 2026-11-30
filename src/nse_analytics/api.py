@@ -108,30 +108,33 @@ def _build_analysis_response(
     )
 
 
-def create_app(config: StockConfig | None = None) -> FastAPI:
-    """Create and configure the FastAPI application instance.
+def _run_portfolio_query(
+    cfg: StockConfig,
+    tickers: list[str] | None,
+    risk_free_rate: float,
+    trading_days: int,
+    *,
+    use_synthetic: bool = False,
+    periods: int = 252,
+) -> AnalyzeResponse:
+    """Execute portfolio loading and metric calculation with consistent HTTP error mapping."""
+    try:
+        if use_synthetic:
+            target = tickers or list(cfg.default_tickers)
+            prices_df = generate_synthetic_stock_prices(tickers=target, periods=periods)
+        else:
+            prices_df = get_cached_portfolio_prices(cfg.portfolio_csv, tickers=tickers)
+        return _build_analysis_response(prices_df, risk_free_rate, trading_days)
+    except FileNotFoundError as exc:
+        logger.error("Dataset missing during portfolio request: %s", exc)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        logger.warning("Invalid portfolio request parameters: %s", exc)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    Args:
-        config: Optional preloaded StockConfig for deterministic test injection.
 
-    Returns:
-        Configured FastAPI service with health, analytics endpoints, CORS, and error handling.
-    """
-    cfg = config or load_settings()
-    configure_logging(cfg.log_level)
-
-    service = FastAPI(
-        title="NSE Stock Market Analytics API",
-        version=API_VERSION,
-        description="Offline-first technical and Sharpe-ratio quantitative analytics for NSE equities.",
-    )
-    service.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(cfg.cors_origins),
-        allow_credentials=False,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
-    )
+def _register_routes(service: FastAPI, cfg: StockConfig) -> None:
+    """Register REST endpoints and centralized error handler on the FastAPI app."""
 
     @service.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -158,32 +161,45 @@ def create_app(config: StockConfig | None = None) -> FastAPI:
         tickers: Annotated[str | None, Query(description="Comma-separated ticker list")] = None,
     ) -> AnalyzeResponse:
         selected = [t.strip() for t in tickers.split(",") if t.strip()] if tickers else None
-        try:
-            prices_df = get_cached_portfolio_prices(cfg.portfolio_csv, tickers=selected)
-            return _build_analysis_response(prices_df, risk_free_rate, trading_days)
-        except FileNotFoundError as exc:
-            logger.error("Dataset missing during summary request: %s", exc)
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            logger.warning("Invalid summary request parameters: %s", exc)
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _run_portfolio_query(cfg, selected, risk_free_rate, trading_days)
 
     @service.post("/analyze", response_model=AnalyzeResponse)
     def analyze_portfolio(payload: AnalyzeRequest) -> AnalyzeResponse:
-        try:
-            if payload.use_synthetic:
-                target_tickers = payload.tickers or list(cfg.default_tickers)
-                prices_df = generate_synthetic_stock_prices(tickers=target_tickers, periods=payload.periods)
-            else:
-                prices_df = get_cached_portfolio_prices(cfg.portfolio_csv, tickers=payload.tickers)
-            return _build_analysis_response(prices_df, payload.risk_free_rate, payload.trading_days)
-        except FileNotFoundError as exc:
-            logger.error("Dataset missing during analyze request: %s", exc)
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            logger.warning("Invalid analyze request payload: %s", exc)
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _run_portfolio_query(
+            cfg,
+            payload.tickers,
+            payload.risk_free_rate,
+            payload.trading_days,
+            use_synthetic=payload.use_synthetic,
+            periods=payload.periods,
+        )
 
+
+def create_app(config: StockConfig | None = None) -> FastAPI:
+    """Create and configure the FastAPI application instance.
+
+    Args:
+        config: Optional preloaded StockConfig for deterministic test injection.
+
+    Returns:
+        Configured FastAPI service with health, analytics endpoints, CORS, and error handling.
+    """
+    cfg = config or load_settings()
+    configure_logging(cfg.log_level)
+
+    service = FastAPI(
+        title="NSE Stock Market Analytics API",
+        version=API_VERSION,
+        description="Offline-first technical and Sharpe-ratio quantitative analytics for NSE equities.",
+    )
+    service.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+    _register_routes(service, cfg)
     logger.info("Initialized FastAPI app v%s", API_VERSION)
     return service
 

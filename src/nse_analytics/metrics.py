@@ -139,6 +139,22 @@ def compute_correlation_matrix(daily_returns: pd.DataFrame) -> pd.DataFrame:
     return corr
 
 
+def _validate_portfolio_inputs(
+    prices_df: pd.DataFrame,
+    risk_free_rate: float,
+    trading_days: int,
+) -> None:
+    """Validate portfolio summary input frame and annualization parameters."""
+    if prices_df.empty:
+        raise ValueError("prices_df cannot be empty")
+    if len(prices_df) < MIN_PRICE_OBSERVATIONS:
+        raise ValueError(f"At least {MIN_PRICE_OBSERVATIONS} price rows are required, got {len(prices_df)}")
+    if trading_days <= 0:
+        raise ValueError(f"trading_days must be positive, got {trading_days}")
+    if not -1.0 < risk_free_rate < 1.0:
+        raise ValueError(f"risk_free_rate must lie strictly between -1.0 and 1.0, got {risk_free_rate}")
+
+
 def compute_portfolio_summary(
     prices_df: pd.DataFrame,
     risk_free_rate: float = DEFAULT_RISK_FREE_RATE,
@@ -158,28 +174,16 @@ def compute_portfolio_summary(
     Raises:
         ValueError: If inputs fail validation or contain insufficient rows.
     """
-    if prices_df.empty:
-        raise ValueError("prices_df cannot be empty")
-    if len(prices_df) < MIN_PRICE_OBSERVATIONS:
-        raise ValueError(f"At least {MIN_PRICE_OBSERVATIONS} price rows are required, got {len(prices_df)}")
-    if trading_days <= 0:
-        raise ValueError(f"trading_days must be positive, got {trading_days}")
-    if not -1.0 < risk_free_rate < 1.0:
-        raise ValueError(f"risk_free_rate must lie strictly between -1.0 and 1.0, got {risk_free_rate}")
-
+    _validate_portfolio_inputs(prices_df, risk_free_rate, trading_days)
     rets = compute_daily_returns(prices_df, drop_na=True)
     if len(rets) < MIN_RETURN_OBSERVATIONS:
         raise ValueError("Insufficient return observations after cleaning")
 
     ann_return = rets.mean() * trading_days
     ann_vol = rets.std() * np.sqrt(trading_days)
-
     zero_vol_tickers = [str(col) for col, vol in ann_vol.items() if float(vol) <= 0.0 or np.isnan(vol)]
     if zero_vol_tickers:
-        logger.warning(
-            "Zero or undefined volatility detected for tickers: %s; clamping Sharpe to 0.0",
-            zero_vol_tickers,
-        )
+        logger.warning("Zero volatility detected for %s; clamping Sharpe to 0.0", zero_vol_tickers)
 
     sharpe_values = np.where(ann_vol > 0.0, (ann_return - risk_free_rate) / ann_vol, 0.0)
     summary = pd.DataFrame(
@@ -191,11 +195,7 @@ def compute_portfolio_summary(
     )
     summary.index.name = "Ticker"
     summary = summary.sort_values(by="Sharpe Ratio", ascending=False)
-    logger.info(
-        "Computed portfolio summary for %d tickers (rf=%.4f)",
-        len(summary),
-        risk_free_rate,
-    )
+    logger.info("Computed portfolio summary for %d tickers (rf=%.4f)", len(summary), risk_free_rate)
     return summary
 
 

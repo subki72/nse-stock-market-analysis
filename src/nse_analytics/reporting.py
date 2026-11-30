@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 
 import matplotlib
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 import pandas as pd
@@ -154,6 +155,19 @@ def plot_correlation_heatmap(corr_df: pd.DataFrame, output_path: Path | str) -> 
     return _save_figure(fig, Path(output_path))
 
 
+def _annotate_scatter_points(ax: Axes, summary_df: pd.DataFrame, x_vol: pd.Series, y_ret: pd.Series) -> None:
+    """Attach clean ticker labels and mean-reference crosshairs to risk-return axes."""
+    for idx, ticker in enumerate(summary_df.index):
+        ax.annotate(
+            str(ticker).replace(".NS", ""),
+            (float(x_vol.iloc[idx]), float(y_ret.iloc[idx])),
+            xytext=(8, 8),
+            textcoords="offset points",
+        )
+    ax.axvline(x=float(x_vol.mean()), color="#dc2626", linestyle="--", alpha=0.4, label="Avg Volatility")
+    ax.axhline(y=float(y_ret.mean()), color="#16a34a", linestyle="--", alpha=0.4, label="Avg Return")
+
+
 def plot_risk_return_scatter(summary_df: pd.DataFrame, output_path: Path | str) -> Path:
     """Plot annualized volatility vs return scatter colored by Sharpe Ratio.
 
@@ -175,39 +189,55 @@ def plot_risk_return_scatter(summary_df: pd.DataFrame, output_path: Path | str) 
     ax = fig.add_subplot(111)
     x_vol = summary_df["Annualized Risk (Vol)"]
     y_ret = summary_df["Annualized Return"]
-    sharpe = summary_df["Sharpe Ratio"]
-
-    scatter = ax.scatter(x_vol, y_ret, s=160, alpha=0.85, c=sharpe, cmap="viridis", edgecolors="#0f172a")
+    scatter = ax.scatter(
+        x_vol,
+        y_ret,
+        s=160,
+        alpha=0.85,
+        c=summary_df["Sharpe Ratio"],
+        cmap="viridis",
+        edgecolors="#0f172a",
+    )
     fig.colorbar(scatter, ax=ax, label="Sharpe Ratio")
-
-    for idx, ticker in enumerate(summary_df.index):
-        ax.annotate(
-            str(ticker).replace(".NS", ""),
-            (float(x_vol.iloc[idx]), float(y_ret.iloc[idx])),
-            xytext=(8, 8),
-            textcoords="offset points",
-        )
-
-    ax.axvline(
-        x=float(x_vol.mean()),
-        color="#dc2626",
-        linestyle="--",
-        alpha=0.4,
-        label="Avg Volatility",
-    )
-    ax.axhline(
-        y=float(y_ret.mean()),
-        color="#16a34a",
-        linestyle="--",
-        alpha=0.4,
-        label="Avg Return",
-    )
+    _annotate_scatter_points(ax, summary_df, x_vol, y_ret)
     ax.set_title("Annualized Risk vs Return (Color-Coded by Sharpe Ratio)")
     ax.set_xlabel("Annualized Volatility (Risk)")
     ax.set_ylabel("Annualized Return")
     ax.legend(loc="best")
     ax.grid(True, alpha=0.3)
     return _save_figure(fig, Path(output_path))
+
+
+def _build_report_records(summary_df: pd.DataFrame) -> list[dict[str, float | str]]:
+    """Convert summary DataFrame rows into rounded serializable dictionaries."""
+    return [
+        {
+            "ticker": str(idx),
+            "annualized_return": round(float(row["Annualized Return"]), 6),
+            "annualized_volatility": round(float(row["Annualized Risk (Vol)"]), 6),
+            "sharpe_ratio": round(float(row["Sharpe Ratio"]), 6),
+        }
+        for idx, row in summary_df.iterrows()
+    ]
+
+
+def _render_markdown_summary(records: list[dict[str, float | str]], risk_free_rate: float) -> str:
+    """Render portfolio ranking records as a Markdown table document."""
+    lines = [
+        "# NSE Portfolio Quantitative Summary",
+        "",
+        f"- **Risk-Free Rate**: `{risk_free_rate:.2%}`",
+        f"- **Tickers Evaluated**: {len(records)}",
+        "",
+        "| Rank | Ticker | Annualized Return | Annualized Risk (Vol) | Sharpe Ratio |",
+        "|:---:|:---|---:|---:|---:|",
+    ]
+    for rank, item in enumerate(records, start=1):
+        lines.append(
+            f"| {rank} | `{item['ticker']}` | {float(item['annualized_return']):.2%} "
+            f"| {float(item['annualized_volatility']):.2%} | {float(item['sharpe_ratio']):.4f} |"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def export_summary_reports(
@@ -236,22 +266,14 @@ def export_summary_reports(
 
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-
-    csv_path = target_dir / "portfolio_summary.csv"
-    json_path = target_dir / "portfolio_summary.json"
-    md_path = target_dir / "portfolio_summary.md"
-
+    csv_path, json_path, md_path = (
+        target_dir / "portfolio_summary.csv",
+        target_dir / "portfolio_summary.json",
+        target_dir / "portfolio_summary.md",
+    )
     summary_df.to_csv(csv_path)
 
-    records = [
-        {
-            "ticker": str(idx),
-            "annualized_return": round(float(row["Annualized Return"]), 6),
-            "annualized_volatility": round(float(row["Annualized Risk (Vol)"]), 6),
-            "sharpe_ratio": round(float(row["Sharpe Ratio"]), 6),
-        }
-        for idx, row in summary_df.iterrows()
-    ]
+    records = _build_report_records(summary_df)
     payload: dict[str, object] = {
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "risk_free_rate": risk_free_rate,
@@ -263,22 +285,7 @@ def export_summary_reports(
             for r in correlation_df.index
         }
     json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-    md_lines = [
-        "# NSE Portfolio Quantitative Summary",
-        "",
-        f"- **Risk-Free Rate**: `{risk_free_rate:.2%}`",
-        f"- **Tickers Evaluated**: {len(records)}",
-        "",
-        "| Rank | Ticker | Annualized Return | Annualized Risk (Vol) | Sharpe Ratio |",
-        "|:---:|:---|---:|---:|---:|",
-    ]
-    for rank, item in enumerate(records, start=1):
-        md_lines.append(
-            f"| {rank} | `{item['ticker']}` | {item['annualized_return']:.2%} "
-            f"| {item['annualized_volatility']:.2%} | {item['sharpe_ratio']:.4f} |"
-        )
-    md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8", newline="\n")
+    md_path.write_text(_render_markdown_summary(records, risk_free_rate), encoding="utf-8", newline="\n")
 
     logger.info("Exported portfolio reports (csv, json, markdown) to %s", target_dir)
     return {"csv": csv_path, "json": json_path, "markdown": md_path}
